@@ -1,0 +1,13 @@
+[package]
+name = "collections"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rc-conformance-collections-and-maps = { path = "../../crates/collections-and-maps" }
+
+[patch.crates-io]
+rc-conformance-collections-and-maps = { path = "../../crates/collections-and-maps" }
+
+[workspace]

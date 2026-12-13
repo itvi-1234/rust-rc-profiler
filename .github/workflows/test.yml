@@ -1,0 +1,90 @@
+name: Test
+
+on:
+  workflow_call:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  lint:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: scripts/install-toolchain.sh
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Run clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: scripts/install-toolchain.sh
+      - name: Run the tests
+        run: cargo test --locked
+
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      # scripts/build-test-crates.py reads YAML.
+      - name: Install PyYAML
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends python3-yaml
+      - name: Test the scripts
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+      - name: Check the version in Cargo.toml and Cargo.lock
+        run: python3 scripts/release-package.py check-version
+
+  # Builds the static Linux executable, the deb and the rpm as a release does, and installs the
+  # packages in clean containers. A release builds them itself, so this is skipped on a tag.
+  packages:
+    if: ${{ !startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: scripts/install-toolchain.sh x86_64-unknown-linux-musl
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - name: Install nfpm
+        env:
+          GOBIN: ${{ runner.temp }}/release-tools
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
+          echo "$GOBIN" >> "$GITHUB_PATH"
+      - name: Build the static executable
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Build the packages
+        run: |
+          python3 scripts/release-package.py package --version v0.0.0 \
+            --binary target/x86_64-unknown-linux-musl/release/rc-profiler-rust \
+            --target linux_amd64 --output "$RUNNER_TEMP/packages" --system-packages
+      - name: Install them in clean Ubuntu, Debian and Rocky Linux containers, and in the Rust image
+        run: scripts/check-packages.sh "$RUNNER_TEMP/packages"

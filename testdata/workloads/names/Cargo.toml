@@ -1,0 +1,13 @@
+[package]
+name = "names"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rc-conformance-source-name-preservation = { path = "../../crates/source-name-preservation" }
+
+[patch.crates-io]
+rc-conformance-source-name-preservation = { path = "../../crates/source-name-preservation" }
+
+[workspace]

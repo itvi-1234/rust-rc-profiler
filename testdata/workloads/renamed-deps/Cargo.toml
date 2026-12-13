@@ -1,0 +1,15 @@
+[package]
+name = "renamed-deps"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rc = { package = "rc-conformance-documented-extension", path = "../../crates/documented-extension" }
+envcfg = { package = "rc-conformance-documented-dependent", path = "../../crates/documented-dependent" }
+
+[patch.crates-io]
+rc-conformance-documented-dependent = { path = "../../crates/documented-dependent" }
+rc-conformance-documented-extension = { path = "../../crates/documented-extension" }
+
+[workspace]

@@ -1,0 +1,37 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: renamed-deps
+workload:
+  uri: https://example.com/renamed-deps
+extensions:
+  - https://runtimeconditions.io/conformance/documented-dependent:1.0.0
+  - https://runtimeconditions.io/conformance/documented-extension:1.0.0
+conditions:
+  - kind: api
+    interface:
+      type: http
+      spec:
+        format: openapi
+        uri: catalog://api/default/backend-api
+    configuration:
+      env:
+        - name: BACKEND_URL
+          property: baseUrl
+          required: true
+        - name: BACKEND_TOKEN
+          property: token
+          required: true
+          sensitive: true
+  - kind: datastore
+    interface:
+      type: relational
+      engine: postgres
+  - kind: cache
+    interface:
+      type: key_value
+    configuration:
+      env:
+        - name: CACHE_URL
+          property: url
+          required: true

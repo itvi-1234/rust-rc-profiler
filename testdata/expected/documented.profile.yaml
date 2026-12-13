@@ -1,0 +1,49 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: documented
+workload:
+  uri: https://example.com/documented
+  version: 1.0.0
+extensions:
+  - https://runtimeconditions.io/conformance/documented-dependent:1.0.0
+  - https://runtimeconditions.io/conformance/documented-extension:1.0.0
+conditions:
+  - kind: api
+    interface:
+      type: http
+      operations:
+        - method: GET
+          path: /items/{id}
+          responseSchema:
+            done: boolean
+            id: integer
+            title: string
+      spec:
+        format: openapi
+        uri: catalog://api/default/items-api
+        version: 1.0.0
+    configuration:
+      env:
+        - name: ITEMS_API_URL
+          property: baseUrl
+          required: true
+  - kind: api
+    interface:
+      type: smtp
+      operations:
+        - send
+  - kind: cache
+    interface:
+      type: key_value
+    configuration:
+      alternatives:
+        - env:
+            - name: CACHE_URL
+              property: url
+              sensitive: true
+        - env:
+            - name: CACHE_HOST
+              property: hostname
+            - name: CACHE_PORT
+              property: port
