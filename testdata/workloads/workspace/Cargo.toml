@@ -1,0 +1,9 @@
+[workspace]
+members = ["jobs", "shared"]
+resolver = "3"
+
+[patch.crates-io]
+rc-conformance-additive-field = { path = "../../crates/additive-field" }
+rc-conformance-additive-field-base = { path = "../../crates/additive-field-base" }
+rc-conformance-collections-and-maps = { path = "../../crates/collections-and-maps" }
+rc-conformance-heterogeneous-union = { path = "../../crates/heterogeneous-union" }

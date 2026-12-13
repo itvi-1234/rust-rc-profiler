@@ -1,0 +1,260 @@
+name: Release
+
+# A v* tag releases the version in Cargo.toml; the tag must be exactly v<that version>. The
+# workflow builds rc-profiler-rust natively for Linux and macOS on amd64 and arm64, packs the
+# archives (and, for a stable tag, the deb, rpm and Homebrew formula), writes SHA256SUMS, and
+# publishes the GitHub release. A stable release is then announced to homebrew-tools and packages.
+# Run it by hand to build and check everything without publishing.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: '0'
+
+jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      stable: ${{ steps.check.outputs.stable }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the version in Cargo.toml
+        id: check
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_*.py'
+          if [[ "$REF_TYPE" == tag ]]; then
+            python3 scripts/release-package.py check-version --tag "$REF_NAME" --github-output "$GITHUB_OUTPUT"
+          else
+            python3 scripts/release-package.py check-version --github-output "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: [test, version]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux_amd64
+            triple: x86_64-unknown-linux-musl
+            host: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            file: 'x86-64.*(statically|static-pie) linked'
+          - target: linux_arm64
+            triple: aarch64-unknown-linux-musl
+            host: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            file: 'ARM aarch64.*(statically|static-pie) linked'
+          - target: darwin_amd64
+            triple: x86_64-apple-darwin
+            host: x86_64-apple-darwin
+            runner: macos-15-intel
+            file: 'Mach-O 64-bit executable x86_64'
+          - target: darwin_arm64
+            triple: aarch64-apple-darwin
+            host: aarch64-apple-darwin
+            runner: macos-15
+            file: 'Mach-O 64-bit executable arm64'
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      STABLE: ${{ needs.version.outputs.stable }}
+      TARGET: ${{ matrix.target }}
+      TRIPLE: ${{ matrix.triple }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: scripts/install-toolchain.sh "$TRIPLE"
+      - name: Check that the runner is the native platform
+        env:
+          EXPECTED_HOST: ${{ matrix.host }}
+        run: |
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$EXPECTED_HOST"
+      - name: Build the executable
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$GITHUB_WORKSPACE=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+          cargo build --release --locked --target "$TRIPLE"
+      - name: Check the built executable
+        env:
+          FILE_PATTERN: ${{ matrix.file }}
+        run: |
+          binary="target/$TRIPLE/release/rc-profiler-rust"
+          file "$binary"
+          file "$binary" | grep -Eq "$FILE_PATTERN"
+          test "$("$binary" --version)" = "$VERSION"
+          test "$("$binary" --version --json)" = "{\"name\":\"rc-profiler-rust\",\"version\":\"$VERSION\",\"coreSchemas\":[\"0.4.0\"]}"
+          "$binary" --help
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: env.STABLE == 'true' && startsWith(matrix.target, 'linux_')
+        with:
+          go-version: '1.26.5'
+          cache: false
+      - name: Install nfpm
+        if: env.STABLE == 'true' && startsWith(matrix.target, 'linux_')
+        env:
+          GOBIN: ${{ runner.temp }}/release-tools
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.48.0
+          echo "$GOBIN" >> "$GITHUB_PATH"
+      - name: Pack the release files
+        run: |
+          flags=()
+          if [[ "$STABLE" == true && "$TARGET" == linux_* ]]; then flags+=(--system-packages); fi
+          python3 scripts/release-package.py package --version "$TAG" \
+            --binary "target/$TRIPLE/release/rc-profiler-rust" --target "$TARGET" \
+            --output "$RUNNER_TEMP/release-assets" "${flags[@]}"
+          ls -l "$RUNNER_TEMP/release-assets"
+      - name: Check that the archive runs
+        run: |
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          tar -C "$RUNNER_TEMP/unpacked" -xzf "$RUNNER_TEMP/release-assets/rc-profiler-rust_${VERSION}_${TARGET}.tar.gz"
+          test "$("$RUNNER_TEMP/unpacked/rc-profiler-rust_${VERSION}_${TARGET}/rc-profiler-rust" --version)" = "$VERSION"
+      - name: Install the system packages in clean Ubuntu, Debian and Rocky Linux containers, and in the Rust image
+        if: env.STABLE == 'true' && startsWith(matrix.target, 'linux_')
+        run: scripts/check-packages.sh "$RUNNER_TEMP/release-assets"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-${{ matrix.target }}
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  assemble:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/release-assets
+      - name: Check the release files and add the formula and SHA256SUMS
+        run: |
+          python3 scripts/release-package.py finish --version "$TAG" --assets "$RUNNER_TEMP/release-assets"
+          cd "$RUNNER_TEMP/release-assets"
+          sha256sum --check SHA256SUMS
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [version, assemble]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release-assets
+      - name: Verify the files against their checksums
+        working-directory: release-assets
+        run: sha256sum --check SHA256SUMS
+      - name: Publish the tagged release
+        working-directory: release-assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=false
+          latest=true
+          if [[ "$TAG" == *-* ]]; then
+            prerelease=true
+            latest=false
+          fi
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != true ]]; then
+              echo 'refusing to replace an already published release' >&2
+              exit 1
+            fi
+            gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" ./* \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes --title "$TAG"
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --draft=false --prerelease="$prerelease" --latest="$latest"
+
+  notify-homebrew:
+    needs: [version, publish]
+    if: needs.version.outputs.stable == 'true'
+    runs-on: ubuntu-24.04
+    environment: package-distribution
+    permissions:
+      contents: none
+    steps:
+      - name: Check that the dispatch token is configured
+        id: token
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_REPO_DISPATCH_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "::notice::HOMEBREW_REPO_DISPATCH_TOKEN is not set, so the Homebrew formula is not updated"; fi
+      - name: Trigger the Homebrew formula update
+        if: steps.token.outputs.present == 'true'
+        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
+        with:
+          token: ${{ secrets.HOMEBREW_REPO_DISPATCH_TOKEN }}
+          repository: runtimeconditions/homebrew-tools
+          event-type: rc-profiler-rust-release-published
+          client-payload: '{"tag":"${{ needs.version.outputs.tag }}"}'
+
+  notify-linux-packages:
+    needs: [version, publish]
+    if: needs.version.outputs.stable == 'true'
+    runs-on: ubuntu-24.04
+    environment: package-distribution
+    permissions:
+      contents: none
+    steps:
+      - name: Check that the dispatch token is configured
+        id: token
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_REPO_DISPATCH_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; else echo "::notice::HOMEBREW_REPO_DISPATCH_TOKEN is not set, so the apt and yum repositories are not updated"; fi
+      - name: Trigger the apt and yum repository publication
+        if: steps.token.outputs.present == 'true'
+        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
+        with:
+          token: ${{ secrets.HOMEBREW_REPO_DISPATCH_TOKEN }}
+          repository: runtimeconditions/packages
+          event-type: rc-profiler-rust-release-published
+          client-payload: '{"tag":"${{ needs.version.outputs.tag }}"}'

@@ -1,0 +1,21 @@
+# The deb and rpm of rc-profiler-rust. scripts/release-package.py runs nfpm from a directory that
+# holds usr/bin/rc-profiler-rust and usr/share/doc/rc-profiler-rust, and sets GOARCH (amd64 or
+# arm64), PACKAGE_VERSION and SOURCE_DATE_EPOCH. The executable is statically linked, so the
+# packages have no dependencies. The profiler runs cargo from the user's Rust toolchain.
+name: rc-profiler-rust
+arch: ${GOARCH}
+platform: linux
+version: ${PACKAGE_VERSION}
+release: 1
+section: utils
+priority: optional
+maintainer: Runtime Conditions <maintainers@runtimeconditions.io>
+description: Runtime Conditions profiler for Rust codebases
+vendor: Runtime Conditions
+homepage: https://github.com/runtimeconditions/rust-rc-profiler
+license: Apache-2.0
+contents:
+  - src: usr
+    dst: /usr
+    type: tree
+umask: 0o022

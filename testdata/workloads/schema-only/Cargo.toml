@@ -1,0 +1,14 @@
+[package]
+name = "schema-only"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rc-conformance-dependency-schema-only-root = { path = "../../crates/dependency-schema-only-root" }
+
+[patch.crates-io]
+rc-conformance-dependency-schema-only-dependency = { path = "../../crates/dependency-schema-only-dependency" }
+rc-conformance-dependency-schema-only-root = { path = "../../crates/dependency-schema-only-root" }
+
+[workspace]

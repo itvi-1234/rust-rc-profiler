@@ -1,0 +1,6 @@
+* text=auto eol=lf
+# The bundled schemas are pinned by their raw sha256, so their bytes must never change.
+schemas/*.yaml -text
+# The fixture binding crates are checked against the sha256 in their file manifests, so their
+# bytes must never change either.
+testdata/crates/** -text

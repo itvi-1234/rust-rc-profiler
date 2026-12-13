@@ -1,0 +1,30 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: workspace
+workload:
+  uri: https://example.com/workspace
+extensions:
+  - https://runtimeconditions.io/conformance/additive-field-base:1.0.0
+  - https://runtimeconditions.io/conformance/additive-field:1.0.0
+  - https://runtimeconditions.io/conformance/collections-and-maps:1.0.0
+  - https://runtimeconditions.io/conformance/heterogeneous-union:1.0.0
+conditions:
+  - kind: service
+    interface:
+      type: http
+    credential:
+      token: JOBS_TOKEN
+  - kind: collection
+    interface:
+      type: items
+    entries:
+      - key: first
+        value: 1
+    tags:
+      - first
+      - second
+  - kind: selector
+    interface:
+      type: target
+    target: first

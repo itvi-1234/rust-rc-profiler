@@ -1,0 +1,13 @@
+[package]
+name = "scoped"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rc-conformance-scoped-domains-collisions = { path = "../../crates/scoped-domains-collisions" }
+
+[patch.crates-io]
+rc-conformance-scoped-domains-collisions = { path = "../../crates/scoped-domains-collisions" }
+
+[workspace]

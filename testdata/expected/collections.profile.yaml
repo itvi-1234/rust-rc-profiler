@@ -1,0 +1,23 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: collections
+workload:
+  uri: https://example.com/collections
+extensions:
+  - https://runtimeconditions.io/conformance/collections-and-maps:1.0.0
+conditions:
+  - kind: collection
+    interface:
+      type: items
+    entries:
+      - key: first
+        value: 1
+      - key: second
+        value: 2
+    labels:
+      team: core
+      tier: gold
+    tags:
+      - blue
+      - green

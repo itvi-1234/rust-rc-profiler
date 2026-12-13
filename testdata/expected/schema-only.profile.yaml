@@ -1,0 +1,13 @@
+apiVersion: runtimeconditions.io/v1alpha1
+kind: RuntimeConditionsProfile
+metadata:
+  name: schema-only
+workload:
+  uri: https://example.com/schema-only
+extensions:
+  - https://runtimeconditions.io/conformance/dependency-schema-only-root:1.0.0
+conditions:
+  - kind: job
+    interface:
+      type: process
+    command: build

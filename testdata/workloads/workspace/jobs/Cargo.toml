@@ -1,0 +1,18 @@
+[package]
+name = "batch-jobs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "jobs"
+
+[[bin]]
+name = "batch-jobs"
+path = "src/main.rs"
+
+[dependencies]
+shared = { path = "../shared" }
+rc-conformance-additive-field = { path = "../../../crates/additive-field" }
+rc-conformance-additive-field-base = { path = "../../../crates/additive-field-base" }
+rc-conformance-collections-and-maps = { path = "../../../crates/collections-and-maps" }
