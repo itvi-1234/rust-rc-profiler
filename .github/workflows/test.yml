@@ -58,6 +58,21 @@ jobs:
       - name: Check the version in Cargo.toml and Cargo.lock
         run: python3 scripts/release-package.py check-version
 
+  # Packs the crate as crates.io would get it and builds it from that package, so a packaging
+  # problem shows before a release. It uploads nothing.
+  crate:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain
+        run: scripts/install-toolchain.sh
+      - name: Check the crates.io package
+        run: |
+          cargo package --list --locked
+          cargo publish --dry-run --locked
+
   # Builds the static Linux executable, the deb and the rpm as a release does, and installs the
   # packages in clean containers. A release builds them itself, so this is skipped on a tag.
   packages:
