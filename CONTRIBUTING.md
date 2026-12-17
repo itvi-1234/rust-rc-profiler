@@ -86,7 +86,8 @@ The version in `Cargo.toml` is the release version. To release:
 
 The `Release` workflow (`.github/workflows/release.yml`) then:
 
-- runs the whole test workflow;
+- runs the whole test workflow, which also packs the crate and builds it from that package with
+  `cargo publish --dry-run --locked`;
 - fails when the tag is not exactly `v` + the version in `Cargo.toml` and `Cargo.lock`;
 - builds `rc-profiler-rust` natively for `linux_amd64` and `linux_arm64` (statically linked, with
   musl) and for `darwin_amd64` and `darwin_arm64`, and checks that each one reports the version;
@@ -100,14 +101,16 @@ The `Release` workflow (`.github/workflows/release.yml`) then:
   becomes a prerelease. A release that is already published is never replaced;
 - for a stable tag, sends the `rc-profiler-rust-release-published` event with
   `{"tag": "v<version>"}` to `runtimeconditions/homebrew-tools` (which updates the formula) and
-  `runtimeconditions/packages` (which publishes the apt and yum repositories).
+  `runtimeconditions/packages` (which publishes the apt and yum repositories);
+- when the repository variable `CRATES_PUBLISH_ENABLED` is `true`, publishes the tagged source to
+  crates.io as `runtimeconditions-rust-profiler` (see [Publishing to crates.io](#publishing-to-cratesio)).
 
 All archives and packages are reproducible: sorted entries, root owner, fixed time stamps (the
 commit time), and build paths removed from the executable.
 
-Running the `Release` workflow by hand from the Actions tab builds and checks everything for the
-version in `Cargo.toml`, and publishes nothing. If only a notification failed, use "Re-run failed
-jobs" on the tag's run.
+Running the `Release` workflow by hand from the Actions tab with the mode `build-and-test` builds
+and checks everything for the version in `Cargo.toml`, and publishes nothing. If only a
+notification failed, use "Re-run failed jobs" on the tag's run.
 
 To build the packages locally, with nfpm and Docker installed:
 
@@ -131,3 +134,46 @@ scripts/check-packages.sh /tmp/rc-packages
   `rc-profiler-rust` before the first stable release, so that they accept the event.
 - Every action in the workflows is pinned to a full commit SHA with its version in a comment.
   Update the SHA and the comment together; a script test checks the form.
+
+### Publishing to crates.io
+
+The `crates` job of the `Release` workflow publishes the crate. It runs after the GitHub release
+of a tag, from the tag's commit, and only when the repository variable `CRATES_PUBLISH_ENABLED` is
+`true`. It checks that the tag is `v` + the version in `Cargo.toml` and that the GitHub release is
+published, and skips a version that crates.io already has. A version on crates.io can be yanked,
+but never replaced or deleted.
+
+One-time setup:
+
+1. Create the `crates-io` environment. Under "Deployment branches and tags" allow only tags that
+   match `v*`, and add a required reviewer if you want to approve each upload.
+2. On crates.io, create an API token under **Account Settings → API Tokens** with the scopes
+   `publish-new` and `publish-update`, the crate pattern `runtimeconditions-*`, and an expiry
+   date. Save it as the secret `CRATES_IO_TOKEN` of the `crates-io` environment. The first
+   version of a crate can only be published with such a token.
+3. Set the repository variable `CRATES_PUBLISH_ENABLED` to `true`.
+4. After the first version is on crates.io, open the crate's **Settings → Trusted Publishing** on
+   crates.io and add a GitHub publisher:
+
+   | Setting | Value |
+   | --- | --- |
+   | Repository owner | `runtimeconditions` |
+   | Repository name | `rust-rc-profiler` |
+   | Workflow filename | `release.yml` |
+   | Environment name | `crates-io` |
+
+   From then on the job uses a short-lived trusted publishing token, and `CRATES_IO_TOKEN` is only
+   the fallback. You may then delete the token, or let it expire. See the crates.io
+   [trusted publishing docs](https://crates.io/docs/trusted-publishing).
+
+To publish a release that is already on GitHub, for example one made before publishing was
+turned on, run the workflow at its tag with the mode `promote-crates`:
+
+```sh
+gh workflow run release.yml --repo runtimeconditions/rust-rc-profiler --ref v0.2.0 \
+  -f mode=promote-crates
+```
+
+The tag must contain this workflow with the `promote-crates` mode. That mode builds nothing and
+does not touch the GitHub release; it only runs the `crates` job. Run at a branch, it publishes
+nothing.

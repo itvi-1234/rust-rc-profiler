@@ -32,11 +32,20 @@ platform (`linux_amd64`, `linux_arm64`, `darwin_amd64` or `darwin_arm64`) from t
 `SHA256SUMS`, and put `rc-profiler-rust` on your `PATH`. The Linux executables are statically
 linked, so they run on any Linux distribution.
 
-With cargo (Rust 1.100 or newer):
+With cargo (Rust 1.100 or newer), from crates.io. The package is there from the first release
+published to crates.io:
+
+```sh
+cargo install --locked runtimeconditions-rust-profiler
+```
+
+Or with cargo from a release tag on GitHub:
 
 ```sh
 cargo install --locked --git https://github.com/runtimeconditions/rust-rc-profiler --tag v0.1.0
 ```
+
+Both install the `rc-profiler-rust` executable into `~/.cargo/bin`.
 
 The profiler runs `cargo metadata`, so the project you profile needs a Rust toolchain with
 cargo. It uses the cargo named by the `CARGO` environment variable, or `cargo` on `PATH`.
