@@ -23,11 +23,6 @@ Keep dependencies few, and pin each one to an exact version in `Cargo.toml`. Com
 
 ## Pull requests
 
-The pull request title must follow [Conventional Commits](https://www.conventionalcommits.org/):
-`type(scope): summary`, where type is one of `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`,
-`refactor`, `revert`, `style` or `test`, and `(scope)` is optional. Add `!` after the type or scope
-for a breaking change, for example `feat(cli)!: rename --out`. The `PR title` check enforces it.
-
 Update the README when behaviour changes, and add a test for every new rule or error message.
 
 ## Test fixtures
@@ -125,7 +120,7 @@ scripts/check-packages.sh /tmp/rc-packages
 
 ## Maintainer setup
 
-- Require the `Test` checks and the `PR title` check on `main`.
+- Require the `Test` checks on `main`.
 - Create the `package-distribution` environment with the secret `HOMEBREW_REPO_DISPATCH_TOKEN`: a
   token that may send repository dispatch events to `runtimeconditions/homebrew-tools` and
   `runtimeconditions/packages`. Without it the release still works, and the two notification
