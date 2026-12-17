@@ -3,14 +3,27 @@ name: Release
 # A v* tag releases the version in Cargo.toml; the tag must be exactly v<that version>. The
 # workflow builds rc-profiler-rust natively for Linux and macOS on amd64 and arm64, packs the
 # archives (and, for a stable tag, the deb, rpm and Homebrew formula), writes SHA256SUMS, and
-# publishes the GitHub release. A stable release is then announced to homebrew-tools and packages.
-# Run it by hand to build and check everything without publishing.
+# publishes the GitHub release. A stable release is then announced to homebrew-tools and packages,
+# and every release is published to crates.io when the repository variable CRATES_PUBLISH_ENABLED
+# is 'true'.
+# Run it by hand with the mode build-and-test to build and check everything without publishing.
+# Run it by hand at a release tag with the mode promote-crates to publish that release to crates.io
+# later; this builds nothing and does not touch the GitHub release.
 
 on:
   push:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        required: true
+        default: build-and-test
+        options:
+          - build-and-test
+          - promote-crates
 
 permissions:
   contents: read
@@ -25,9 +38,11 @@ env:
 
 jobs:
   test:
+    if: inputs.mode != 'promote-crates'
     uses: ./.github/workflows/test.yml
 
   version:
+    if: inputs.mode != 'promote-crates'
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.check.outputs.version }}
@@ -258,3 +273,97 @@ jobs:
           repository: runtimeconditions/packages
           event-type: rc-profiler-rust-release-published
           client-payload: '{"tag":"${{ needs.version.outputs.tag }}"}'
+
+  # Publishes the released source to crates.io. It runs after the GitHub release of a tag, or alone
+  # in the mode promote-crates, and only when the repository variable CRATES_PUBLISH_ENABLED is
+  # 'true'. A version that crates.io already has is skipped. A crate that is not on crates.io yet
+  # is published with the CRATES_IO_TOKEN secret; after that a trusted publishing token is used,
+  # with CRATES_IO_TOKEN as the fallback.
+  crates:
+    needs: publish
+    if: >-
+      ${{ !cancelled() && vars.CRATES_PUBLISH_ENABLED == 'true' && github.ref_type == 'tag' &&
+          ((github.event_name == 'push' && needs.publish.result == 'success') ||
+           (github.event_name == 'workflow_dispatch' && inputs.mode == 'promote-crates' &&
+            needs.publish.result == 'skipped')) }}
+    runs-on: ubuntu-24.04
+    environment:
+      name: crates-io
+      url: ${{ steps.check.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check the tag, the GitHub release and crates.io
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release-package.py check-version --tag "$TAG"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)
+          if [[ "$commit" != "$GITHUB_SHA" ]]; then
+            echo "the tag $TAG points to $commit, not to $GITHUB_SHA" >&2
+            exit 1
+          fi
+          if ! draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) || [[ "$draft" != false ]]; then
+            echo "the GitHub release $TAG must be published first" >&2
+            exit 1
+          fi
+          name=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["name"])')
+          version=${TAG#v}
+          agent="$GITHUB_REPOSITORY release workflow ($GITHUB_SERVER_URL/$GITHUB_REPOSITORY)"
+          found() {
+            local code
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --retry 3 -A "$agent" "https://crates.io/api/v1/crates/$1")
+            case $code in
+              200) echo true ;;
+              404) echo false ;;
+              *) echo "crates.io answered $code for $1" >&2; return 1 ;;
+            esac
+          }
+          exists=$(found "$name")
+          published=$(found "$name/$version")
+          echo "crates.io has $name: $exists, $name $version: $published"
+          if [[ "$published" == true ]]; then
+            echo "::notice::crates.io already has $name $version, so nothing is published"
+          fi
+          {
+            echo "exists=$exists"
+            echo "published=$published"
+            echo "url=https://crates.io/crates/$name/$version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Install the pinned Rust toolchain
+        if: steps.check.outputs.published == 'false'
+        run: scripts/install-toolchain.sh
+      # Works only when the crate lists this workflow as a trusted publisher on crates.io. When it
+      # does not, the next step uses CRATES_IO_TOKEN.
+      - name: Get a trusted publishing token
+        id: trusted
+        if: steps.check.outputs.published == 'false' && steps.check.outputs.exists == 'true'
+        continue-on-error: true
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish the crate
+        if: steps.check.outputs.published == 'false'
+        env:
+          TRUSTED_TOKEN: ${{ steps.trusted.outputs.token }}
+          API_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
+        run: |
+          if [[ -n "$TRUSTED_TOKEN" ]]; then
+            echo "Publishing with a trusted publishing token"
+            CARGO_REGISTRY_TOKEN=$TRUSTED_TOKEN
+          elif [[ -n "$API_TOKEN" ]]; then
+            echo "Publishing with CRATES_IO_TOKEN"
+            CARGO_REGISTRY_TOKEN=$API_TOKEN
+          else
+            echo "no token: set CRATES_IO_TOKEN in the crates-io environment, or add this workflow as a trusted publisher on crates.io" >&2
+            exit 1
+          fi
+          unset TRUSTED_TOKEN API_TOKEN
+          export CARGO_REGISTRY_TOKEN
+          cargo publish --locked
